@@ -84,7 +84,7 @@ jobs:
       with:
         repository: xgo-dev/llgo
         # Pin the xgo-dev/llgo dev commit verified against these bindings.
-        ref: 25e7845f8dd3cb7c71e32ebbb52a28c5331d61d9
+        ref: 875e0bb9184a9260bbca946fd2b4efc4e990950b
         path: .llgo
 
     - name: Set up Go
@@ -159,13 +159,12 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ env.LLGO_CACHE }}
-        key: llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-25e7845f8d-${{ github.sha }}
+        key: llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-875e0bb918-${{ github.sha }}
         restore-keys: |
-          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-25e7845f8d-
+          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-875e0bb918-
           llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-
 
     - name: Build LLGo
-      id: build-llgo
       working-directory: .llgo
       run: |
         set -euo pipefail
@@ -177,13 +176,13 @@ jobs:
       env:
         LLGO_ROOT: ${{ github.workspace }}/.llgo
       run: |
-        "$RUNNER_TEMP/llgo" test -count=1 -v ./c/math/rand ./c/net ./c/os ./c/setjmp ./c/time ./cpp/std ./py ./c
+        "$RUNNER_TEMP/llgo" test -count=1 -v ./c ./c/math/rand ./c/net ./c/os ./c/setjmp ./c/time ./cpp/std ./py
 
     # The Unix binding exposes libc++'s C++ ABI and is therefore exercised on
     # macOS. Linux LLVM packages use libstdc++; Windows is tested below through
     # its stable C bridge.
     - name: Test LLGo LLVM demangle bindings
-      if: ${{ !cancelled() && steps.build-llgo.outcome == 'success' && runner.os == 'macOS' }}
+      if: runner.os == 'macOS'
       env:
         LLGO_ROOT: ${{ github.workspace }}/.llgo
       run: |
