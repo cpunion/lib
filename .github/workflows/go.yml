@@ -71,58 +71,123 @@ jobs:
       fail-fast: false
       matrix:
         os:
-        # LLGo 1.0.8's setup action uses apt-key and Python 3.12 packages.
         - ubuntu-24.04
         - macos-latest
+    env:
+      GOMEMLIMIT: 2GiB
+      GOGC: '50'
     steps:
     - uses: actions/checkout@v4
-
-    - name: Set up Go
-      uses: actions/setup-go@v5
-      with:
-        go-version: '1.27.0'
 
     - name: Check out LLGo
       uses: actions/checkout@v4
       with:
         repository: xgo-dev/llgo
-        # Test the minimum supported LLGo release (>= 1.0.8).
-        ref: c171abfa130108bc6451e01fcf15a8a3474eb0a7 # v1.0.8
+        # Pin the xgo-dev/llgo dev commit verified against these bindings.
+        ref: 25e7845f8dd3cb7c71e32ebbb52a28c5331d61d9
         path: .llgo
 
-    - name: Set up LLGo dependencies
-      uses: ./.llgo/.github/actions/setup-deps
+    - name: Set up Go
+      uses: actions/setup-go@v5
       with:
-        llvm-version: '22'
+        go-version: '1.27.0'
+        cache-dependency-path: .llgo/go.sum
+
+    - name: Set up Clang 23 and LLD 23
+      id: clang
+      uses: ./.llgo/.github/actions/setup-clang
+
+    - name: Set up native test dependencies (Linux)
+      if: runner.os == 'Linux'
+      run: |
+        set -euo pipefail
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends pkg-config python3-dev
+        pkg-config --cflags --libs python3-embed
+
+    - name: Set up native test dependencies (macOS)
+      if: runner.os == 'macOS'
+      env:
+        HOMEBREW_NO_AUTO_UPDATE: '1'
+        HOMEBREW_NO_INSTALL_CLEANUP: '1'
+        HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: '1'
+      run: |
+        set -euo pipefail
+        if ! command -v pkg-config >/dev/null 2>&1; then
+          brew install pkgconf
+        fi
+        if ! pkg-config --exists python3-embed; then
+          pc_file=""
+          for candidate in \
+            /opt/homebrew/opt/python@*/Frameworks/Python.framework/Versions/*/lib/pkgconfig/python-3.*-embed.pc \
+            /opt/homebrew/opt/python@*/lib/pkgconfig/python-3.*-embed.pc \
+            /usr/local/opt/python@*/Frameworks/Python.framework/Versions/*/lib/pkgconfig/python-3.*-embed.pc \
+            /usr/local/opt/python@*/lib/pkgconfig/python-3.*-embed.pc; do
+            if [[ -f "$candidate" ]]; then
+              pc_file="$candidate"
+              break
+            fi
+          done
+          if [[ -z "$pc_file" ]]; then
+            brew install python@3.12
+            py_prefix="$(brew --prefix python@3.12)"
+            pc_file="$(find "$py_prefix" -name 'python-3.12-embed.pc' | head -n 1)"
+          fi
+          if [[ -z "$pc_file" || ! -f "$pc_file" ]]; then
+            echo "Could not locate python3-embed pkg-config metadata" >&2
+            exit 1
+          fi
+          pc_dir="${RUNNER_TEMP}/pkgconfig"
+          mkdir -p "$pc_dir"
+          ln -sf "$pc_file" "${pc_dir}/python3-embed.pc"
+          export PKG_CONFIG_PATH="${pc_dir}${PKG_CONFIG_PATH:+:${PKG_CONFIG_PATH}}"
+          echo "PKG_CONFIG_PATH=${PKG_CONFIG_PATH}" >> "$GITHUB_ENV"
+        fi
+        pkg-config --cflags --libs python3-embed
+        llvm-config --version
+
+    - name: Configure LLGo cache
+      shell: bash
+      run: |
+        set -euo pipefail
+        cache_dir="${RUNNER_TEMP}/llgo-cache"
+        mkdir -p "$cache_dir"
+        chmod 0700 "$cache_dir"
+        echo "LLGO_CACHE=${cache_dir}" >> "$GITHUB_ENV"
+
+    - name: Cache LLGo build artifacts
+      uses: actions/cache@v4
+      with:
+        path: ${{ env.LLGO_CACHE }}
+        key: llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-25e7845f8d-${{ github.sha }}
+        restore-keys: |
+          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-25e7845f8d-
+          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-
 
     - name: Build LLGo
+      id: build-llgo
       working-directory: .llgo
       run: |
-        # Assert llvm-config matches the LLVM 22 required by LLGo v1.0.8.
-        llvm_version="$(llvm-config --version)"
-        test "${llvm_version%%.*}" = 22
-        export CGO_CPPFLAGS="$(llvm-config --cflags)"
-        export CGO_CXXFLAGS="$(llvm-config --cxxflags)"
-        export CGO_LDFLAGS="$(llvm-config --ldflags --libs --system-libs)"
-        go build -tags=dev,byollvm -o "$RUNNER_TEMP/llgo" ./cmd/llgo
+        set -euo pipefail
+        chmod 0700 "$LLGO_CACHE"
+        go build -trimpath -buildvcs=false -o "$RUNNER_TEMP/llgo" ./cmd/llgo
+        "$RUNNER_TEMP/llgo" version
 
     - name: Test LLGo native bindings
       env:
-        LLGO_BUILD_CACHE: 'off'
         LLGO_ROOT: ${{ github.workspace }}/.llgo
       run: |
-        "$RUNNER_TEMP/llgo" test -count=1 -v ./c ./c/math/rand ./c/net ./c/os ./c/setjmp ./c/time ./cpp/std ./py
+        "$RUNNER_TEMP/llgo" test -count=1 -v ./c/math/rand ./c/net ./c/os ./c/setjmp ./c/time ./cpp/std ./py ./c
 
     # The Unix binding exposes libc++'s C++ ABI and is therefore exercised on
     # macOS. Linux LLVM packages use libstdc++; Windows is tested below through
     # its stable C bridge.
     - name: Test LLGo LLVM demangle bindings
-      if: runner.os == 'macOS'
+      if: ${{ !cancelled() && steps.build-llgo.outcome == 'success' && runner.os == 'macOS' }}
       env:
-        LLGO_BUILD_CACHE: 'off'
         LLGO_ROOT: ${{ github.workspace }}/.llgo
       run: |
-        "$RUNNER_TEMP/llgo" test -v ./cpp/llvm
+        "$RUNNER_TEMP/llgo" test -count=1 -v ./cpp/llvm
 
   windows-llvm-demangle:
     name: Windows LLVM 22 demangle bridge
