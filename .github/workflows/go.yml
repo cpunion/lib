@@ -84,7 +84,7 @@ jobs:
       with:
         repository: xgo-dev/llgo
         # Pin the xgo-dev/llgo dev commit verified against these bindings.
-        ref: 875e0bb9184a9260bbca946fd2b4efc4e990950b
+        ref: 09c6999db3b7dbc5885eb20287444cda85778121
         path: .llgo
 
     - name: Set up Go
@@ -159,9 +159,9 @@ jobs:
       uses: actions/cache@v4
       with:
         path: ${{ env.LLGO_CACHE }}
-        key: llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-875e0bb918-${{ github.sha }}
+        key: llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-09c6999db3-${{ github.sha }}
         restore-keys: |
-          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-875e0bb918-
+          llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-09c6999db3-
           llgo-cache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.clang.outputs.clang-version }}-
 
     - name: Build LLGo
