@@ -45,6 +45,53 @@ func Finalize()
 
 // -----------------------------------------------------------------------------
 
+// ThreadState represents an opaque CPython PyThreadState pointer.
+type ThreadState struct {
+	Unused [0]byte
+}
+
+// GILState represents CPython's PyGILState_STATE enum.
+type GILState c.Int
+
+const (
+	GILStateLocked   GILState = 0
+	GILStateUnlocked GILState = 1
+)
+
+// Release the global interpreter lock (if it has been created) and reset the
+// thread state to nil, returning the previous thread state (which is not nil).
+//
+//go:linkname EvalSaveThread C.PyEval_SaveThread
+func EvalSaveThread() *ThreadState
+
+// Acquire the global interpreter lock (if it has been created) and set the
+// thread state to tstate, which must not be nil.
+//
+//go:linkname EvalRestoreThread C.PyEval_RestoreThread
+func EvalRestoreThread(tstate *ThreadState)
+
+// Ensure that the current OS thread is ready to call the Python C API
+// regardless of the current state of Python or of the global interpreter lock.
+// Callers running in a Go goroutine must pin the goroutine with
+// runtime.LockOSThread before calling GILStateEnsure and keep it locked until
+// the matching GILStateRelease completes.
+//
+//go:linkname GILStateEnsure C.PyGILState_Ensure
+func GILStateEnsure() GILState
+
+// Release any resources previously acquired by the matching GILStateEnsure
+// call on the same OS thread.
+//
+//go:linkname GILStateRelease C.PyGILState_Release
+func GILStateRelease(state GILState)
+
+// Return 1 if the current OS thread is holding the GIL and 0 otherwise.
+//
+//go:linkname GILStateCheck C.PyGILState_Check
+func GILStateCheck() c.Int
+
+// -----------------------------------------------------------------------------
+
 //go:linkname RunSimpleString C.PyRun_SimpleString
 func RunSimpleString(command *c.Char) c.Int
 
